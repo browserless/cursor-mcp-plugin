@@ -4,20 +4,162 @@
 //   BROWSERLESS_TOKEN=... node scripts/verify-mcp.mjs
 //   BROWSERLESS_TOKEN=... node scripts/verify-mcp.mjs --exec
 //   BROWSERLESS_TOKEN=... node scripts/verify-mcp.mjs --json > tools.json
+//   node scripts/verify-mcp.mjs --discover
 //
 // Performs the same handshake Cursor performs after the plugin is installed:
 // initialize -> notifications/initialized -> tools/list, then prints the
 // advertised tools. With --exec, also calls browserless_smartscraper against
 // example.com to confirm a tool round-trips. Exits non-zero on any failure.
+//
+// --discover runs a standalone, unauthenticated OAuth discovery check.
 
 const URL = process.env.BROWSERLESS_MCP_URL ?? "https://mcp.browserless.io/mcp";
 const TOKEN = process.env.BROWSERLESS_TOKEN;
 const EXEC = process.argv.includes("--exec");
 const JSON_OUT = process.argv.includes("--json");
+const DISCOVER = process.argv.includes("--discover");
 
-if (!TOKEN) {
-  console.error("BROWSERLESS_TOKEN is not set.");
-  process.exit(1);
+// RFC 9728 §3.1 inserts the well-known segment between the host and the path.
+function protectedResourceMetadataUrl(resource) {
+  const url = new globalThis.URL(resource);
+  const path = url.pathname === "/" ? "" : url.pathname.replace(/\/$/, "");
+  url.pathname = `/.well-known/oauth-protected-resource${path}`;
+  url.search = "";
+  url.hash = "";
+  return url.toString();
+}
+
+function authorizationServerMetadataUrl(issuer) {
+  const url = new globalThis.URL(issuer);
+  const path = url.pathname === "/" ? "" : url.pathname.replace(/\/$/, "");
+  url.pathname = `/.well-known/oauth-authorization-server${path}`;
+  url.search = "";
+  url.hash = "";
+  return url.toString();
+}
+
+function rootProtectedResourceUrl(resource) {
+  const url = new globalThis.URL(resource);
+  url.pathname = "/.well-known/oauth-protected-resource";
+  url.search = "";
+  url.hash = "";
+  return url.toString();
+}
+
+async function getStatus(target) {
+  const res = await fetch(target, { method: "GET", redirect: "manual" });
+  const text = await res.text();
+  let body;
+  try {
+    body = JSON.parse(text);
+  } catch {
+    body = text.slice(0, 200);
+  }
+  return { url: target, status: res.status, body };
+}
+
+async function discover() {
+  const endpoint = new globalThis.URL(URL);
+  const probe = await fetch(URL, {
+    method: "POST",
+    redirect: "manual",
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "application/json, text/event-stream",
+    },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: {
+        protocolVersion: "2025-06-18",
+        capabilities: {},
+        clientInfo: { name: "browserless-plugin-verify", version: "1.0.0" },
+      },
+    }),
+  });
+  const www = probe.headers.get("www-authenticate") ?? "";
+  const advertised = www.match(/resource_metadata="([^"]+)"/)?.[1] ?? null;
+  const advertisedResult = advertised ? await getStatus(advertised) : null;
+  const inserted = protectedResourceMetadataUrl(endpoint.toString());
+  const root = rootProtectedResourceUrl(endpoint.toString());
+  const insertedResult = await getStatus(inserted);
+  const rootResult = root === inserted ? insertedResult : await getStatus(root);
+
+  const probeOk = probe.ok || probe.status === 401;
+  const metadata = [insertedResult, rootResult].find(
+    ({ status, body }) =>
+      status === 200 &&
+      body?.resource === endpoint.href &&
+      Array.isArray(body.authorization_servers) &&
+      typeof body.authorization_servers[0] === "string" &&
+      body.authorization_servers[0].length > 0
+  )?.body;
+  const issuer = probeOk ? metadata?.authorization_servers[0] : undefined;
+  const authorizationServer = issuer
+    ? await getStatus(authorizationServerMetadataUrl(issuer))
+    : null;
+
+  const report = {
+    mcpEndpoint: URL,
+    mcpStatus: probe.status,
+    advertisedResourceMetadata: advertisedResult,
+    hostRootProtectedResource: rootResult,
+    pathInsertedProtectedResource: insertedResult,
+    authorizationServer,
+  };
+
+  const authOk =
+    authorizationServer?.status === 200 &&
+    authorizationServer.body?.authorization_endpoint &&
+    authorizationServer.body?.token_endpoint;
+
+  if (JSON_OUT) {
+    console.log(JSON.stringify(report, null, 2));
+  } else {
+    console.log(`MCP endpoint ${URL} -> HTTP ${probe.status}`);
+    if (advertisedResult) {
+      console.log(
+        `Advertised resource_metadata -> HTTP ${advertisedResult.status} ${advertisedResult.url}`
+      );
+    } else {
+      console.log("Advertised resource_metadata -> (header missing)");
+    }
+    console.log(
+      `Host-root protected resource -> HTTP ${rootResult.status} ${rootResult.url}`
+    );
+    if (inserted !== root) {
+      console.log(
+        `Path-inserted protected resource -> HTTP ${insertedResult.status} ${insertedResult.url}`
+      );
+    }
+    if (authorizationServer) {
+      console.log(
+        `Authorization server -> HTTP ${authorizationServer.status} ${authorizationServer.url}`
+      );
+    }
+    if (advertisedResult && advertisedResult.status !== 200 && authOk) {
+      console.log(
+        "\nThe advertised URL did not return HTTP 200. OAuth discovery succeeded using well-known metadata."
+      );
+    }
+  }
+
+  if (!probeOk) {
+    console.error(`MCP discovery probe returned unexpected HTTP ${probe.status} for ${URL}.`);
+    return 1;
+  }
+  if (!metadata) {
+    console.error(
+      `No OAuth protected-resource metadata with an authorization server matched ${endpoint.href}.`
+    );
+    return 1;
+  }
+  if (!authOk) {
+    console.error(`Could not verify OAuth authorization-server metadata for ${issuer}.`);
+    return 1;
+  }
+  return 0;
 }
 
 let sessionId;
@@ -60,68 +202,87 @@ async function rpc(method, params, { notification = false } = {}) {
   return payload?.result;
 }
 
-const init = await rpc("initialize", {
-  protocolVersion: "2025-06-18",
-  capabilities: {},
-  clientInfo: { name: "browserless-plugin-verify", version: "1.0.0" },
-});
-const log = JSON_OUT ? () => {} : console.log;
+async function verify() {
+  if (!TOKEN) {
+    console.error("BROWSERLESS_TOKEN is not set.");
+    process.exit(1);
+  }
 
-log(
-  `Connected to ${init.serverInfo?.name ?? "server"} ${init.serverInfo?.version ?? ""}`.trim()
-);
+  const init = await rpc("initialize", {
+    protocolVersion: "2025-06-18",
+    capabilities: {},
+    clientInfo: { name: "browserless-plugin-verify", version: "1.0.0" },
+  });
+  const log = JSON_OUT ? () => {} : console.log;
 
-await rpc("notifications/initialized", {}, { notification: true });
+  log(
+    `Connected to ${init.serverInfo?.name ?? "server"} ${init.serverInfo?.version ?? ""}`.trim()
+  );
 
-const { tools } = await rpc("tools/list", {});
+  await rpc("notifications/initialized", {}, { notification: true });
 
-if (JSON_OUT) {
-  let resources = [];
+  const { tools } = await rpc("tools/list", {});
+
+  if (JSON_OUT) {
+    let resources = [];
+    try {
+      ({ resources = [] } = (await rpc("resources/list", {})) ?? {});
+    } catch {}
+    console.log(JSON.stringify({ serverInfo: init.serverInfo, tools, resources }, null, 2));
+    process.exit(0);
+  }
+
+  log(`\n${tools.length} tools:`);
+  for (const tool of tools) log(`  - ${tool.name}`);
+
+  // Resources are optional in MCP; a server that does not implement them
+  // answers with a method-not-found error, which is not a failure here.
   try {
-    ({ resources = [] } = (await rpc("resources/list", {})) ?? {});
-  } catch {}
-  console.log(JSON.stringify({ serverInfo: init.serverInfo, tools, resources }, null, 2));
-  process.exit(0);
+    const { resources = [] } = (await rpc("resources/list", {})) ?? {};
+    log(`\n${resources.length} resources:`);
+    for (const r of resources) log(`  - ${r.uri}${r.name ? `  (${r.name})` : ""}`);
+  } catch {
+    log("\nresources/list not supported by this server.");
+  }
+
+  if (!EXEC) process.exit(0);
+
+  const target = "browserless_smartscraper";
+  if (!tools.some((tool) => tool.name === target)) {
+    console.error(`\n${target} not advertised; skipping execution check.`);
+    process.exit(1);
+  }
+
+  console.log(`\nCalling ${target} on https://example.com ...`);
+  const call = await rpc("tools/call", {
+    name: target,
+    arguments: { url: "https://example.com", formats: ["markdown"] },
+  });
+
+  if (call?.isError) {
+    console.error(`${target} returned an error:`);
+    console.error(JSON.stringify(call.content, null, 2).slice(0, 800));
+    process.exit(1);
+  }
+
+  const preview = (call?.content ?? [])
+    .map((part) => part.text ?? `<${part.type}>`)
+    .join("\n")
+    .trim()
+    .slice(0, 300);
+
+  console.log(`${target} OK. First 300 chars of result:\n`);
+  console.log(preview);
 }
 
-log(`\n${tools.length} tools:`);
-for (const tool of tools) log(`  - ${tool.name}`);
-
-// Resources are optional in MCP; a server that does not implement them
-// answers with a method-not-found error, which is not a failure here.
-try {
-  const { resources = [] } = (await rpc("resources/list", {})) ?? {};
-  log(`\n${resources.length} resources:`);
-  for (const r of resources) log(`  - ${r.uri}${r.name ? `  (${r.name})` : ""}`);
-} catch {
-  log("\nresources/list not supported by this server.");
+if (DISCOVER) {
+  try {
+    process.exitCode = await discover();
+  } catch (error) {
+    const detail = error.cause?.code ?? error.message;
+    console.error(`OAuth discovery failed for ${URL}: ${detail}`);
+    process.exitCode = 1;
+  }
+} else {
+  await verify();
 }
-
-if (!EXEC) process.exit(0);
-
-const target = "browserless_smartscraper";
-if (!tools.some((tool) => tool.name === target)) {
-  console.error(`\n${target} not advertised; skipping execution check.`);
-  process.exit(1);
-}
-
-console.log(`\nCalling ${target} on https://example.com ...`);
-const call = await rpc("tools/call", {
-  name: target,
-  arguments: { url: "https://example.com", formats: ["markdown"] },
-});
-
-if (call?.isError) {
-  console.error(`${target} returned an error:`);
-  console.error(JSON.stringify(call.content, null, 2).slice(0, 800));
-  process.exit(1);
-}
-
-const preview = (call?.content ?? [])
-  .map((part) => part.text ?? `<${part.type}>`)
-  .join("\n")
-  .trim()
-  .slice(0, 300);
-
-console.log(`${target} OK. First 300 chars of result:\n`);
-console.log(preview);

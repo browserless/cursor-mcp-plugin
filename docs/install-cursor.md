@@ -11,7 +11,7 @@ Requires Cursor 3.13 or later.
 
 Or run `/add-plugin browserless` in chat.
 
-The plugin authenticates with OAuth. Cursor discovers the server's OAuth metadata, registers itself, and handles the token exchange — there is no credential to paste and nothing stored in plaintext. Re-authenticate at any time from **Settings → Plugins → Browserless**.
+The plugin authenticates with OAuth. Cursor connects to `https://mcp.browserless.io/mcp`, discovers the OAuth metadata, registers itself, and handles the token exchange. Re-authenticate at any time from **Settings → Plugins → Browserless**. See the [OAuth discovery URLs](auth.md#oauth-plugin-install).
 
 ## Manual install (fallback)
 
@@ -83,6 +83,7 @@ This runs the same `initialize` → `tools/list` handshake Cursor performs and p
 |---|---|---|
 | Plugin does not appear in Settings → Plugins | Cursor older than 3.13 | Update Cursor, or use the manual install above. |
 | `browserless` shows 0 tools | Not authenticated | Click **Authenticate** under **Settings → Plugins → Browserless**. For manual installs, re-check the `Authorization` header. |
+| OAuth discovery returns HTTP 404 | The client may be using the older `/mcp/.well-known/oauth-protected-resource` path | Run `node scripts/verify-mcp.mjs --discover` and compare the results with the [OAuth discovery URLs](auth.md#oauth-plugin-install). |
 | Tools enumerate but every call fails with 401 | Authorization revoked, or token expired | Re-authenticate in **Settings → Plugins → Browserless**, or generate a new token at [account.browserless.io](https://account.browserless.io). |
 | Tools enumerate but calls hit `429` | Account quota exceeded | Check usage in your Browserless dashboard; upgrade plan or wait for quota reset. |
 
