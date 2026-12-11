@@ -151,7 +151,7 @@ BROWSERLESS_TOKEN=your_token node scripts/verify-mcp.mjs
 node scripts/verify-mcp.mjs --discover
 ```
 
-`--discover` needs no token. It checks OAuth metadata on the host root. The URL in the server's 401 `resource_metadata` parameter (`/mcp/.well-known/oauth-protected-resource`) returns 404; the documents that work are `/.well-known/oauth-protected-resource` and `/.well-known/oauth-protected-resource/mcp`.
+`--discover` checks OAuth metadata without using a token, even if `BROWSERLESS_TOKEN` is set. Add `--json` for a single discovery report. See the [OAuth discovery URLs](docs/auth.md#oauth-plugin-install).
 
 ---
 

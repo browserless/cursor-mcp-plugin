@@ -17,7 +17,7 @@ The plugin declares no credentials at all:
 }
 ```
 
-The JSON-RPC endpoint stays `https://mcp.browserless.io/mcp`. `POST` to the host root (`https://mcp.browserless.io/`) returns 404, so do not move the server URL there. OAuth discovery is a different path, and it is served from the host root.
+Send JSON-RPC requests to `https://mcp.browserless.io/mcp`. An unauthenticated `POST` to `/mcp` returns HTTP 401 and advertises `https://mcp.browserless.io/.well-known/oauth-protected-resource/mcp` in the `resource_metadata` parameter.
 
 Use either of these protected-resource documents. Both return 200 with the same body (`resource` `https://mcp.browserless.io/mcp`, authorization server `https://mcp.browserless.io`, scope `email`):
 
@@ -26,7 +26,7 @@ Use either of these protected-resource documents. Both return 200 with the same 
 
 Authorization-server metadata is `https://mcp.browserless.io/.well-known/oauth-authorization-server`. Registration, authorize, and token URLs are `/oauth/register`, `/oauth/authorize`, and `/oauth/token` on that same host. The copies nested under `/mcp` return 404.
 
-An unauthenticated `POST` to `/mcp` answers 401 with `resource_metadata="https://mcp.browserless.io/mcp/.well-known/oauth-protected-resource"`. That URL 404s: it appends `/.well-known` after `/mcp` instead of inserting it at the host root. Clients that stop on that 404 never reach the authorization server. Ignore the advertised URL and use the host-root documents above. Check the chain without a token:
+If a client tries the older `/mcp/.well-known/oauth-protected-resource` path, it will receive HTTP 404. Use one of the two well-known paths above. To verify discovery without using a token, run:
 
 ```bash
 node scripts/verify-mcp.mjs --discover

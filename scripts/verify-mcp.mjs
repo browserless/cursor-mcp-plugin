@@ -11,9 +11,7 @@
 // advertised tools. With --exec, also calls browserless_smartscraper against
 // example.com to confirm a tool round-trips. Exits non-zero on any failure.
 //
-// --discover does not need a token. It checks OAuth metadata at the host
-// root. The 401 resource_metadata URL nests /.well-known under /mcp and
-// 404s; the documents that respond are on the origin root.
+// --discover runs a standalone, unauthenticated OAuth discovery check.
 
 const URL = process.env.BROWSERLESS_MCP_URL ?? "https://mcp.browserless.io/mcp";
 const TOKEN = process.env.BROWSERLESS_TOKEN;
@@ -64,6 +62,7 @@ async function discover() {
   const endpoint = new globalThis.URL(URL);
   const probe = await fetch(URL, {
     method: "POST",
+    redirect: "manual",
     headers: {
       "Content-Type": "application/json",
       Accept: "application/json, text/event-stream",
@@ -87,13 +86,16 @@ async function discover() {
   const insertedResult = await getStatus(inserted);
   const rootResult = root === inserted ? insertedResult : await getStatus(root);
 
-  const metadata =
-    insertedResult.status === 200 && insertedResult.body?.authorization_servers
-      ? insertedResult.body
-      : rootResult.status === 200 && rootResult.body?.authorization_servers
-        ? rootResult.body
-        : null;
-  const issuer = metadata?.authorization_servers?.[0];
+  const probeOk = probe.ok || probe.status === 401;
+  const metadata = [insertedResult, rootResult].find(
+    ({ status, body }) =>
+      status === 200 &&
+      body?.resource === endpoint.href &&
+      Array.isArray(body.authorization_servers) &&
+      typeof body.authorization_servers[0] === "string" &&
+      body.authorization_servers[0].length > 0
+  )?.body;
+  const issuer = probeOk ? metadata?.authorization_servers[0] : undefined;
   const authorizationServer = issuer
     ? await getStatus(authorizationServerMetadataUrl(issuer))
     : null;
@@ -107,9 +109,6 @@ async function discover() {
     authorizationServer,
   };
 
-  const rootOk =
-    (rootResult.status === 200 && rootResult.body?.authorization_servers) ||
-    (insertedResult.status === 200 && insertedResult.body?.authorization_servers);
   const authOk =
     authorizationServer?.status === 200 &&
     authorizationServer.body?.authorization_endpoint &&
@@ -139,27 +138,28 @@ async function discover() {
         `Authorization server -> HTTP ${authorizationServer.status} ${authorizationServer.url}`
       );
     }
-    if (advertisedResult && advertisedResult.status !== 200 && rootOk) {
+    if (advertisedResult && advertisedResult.status !== 200 && authOk) {
       console.log(
-        "\nThe 401 header points at a URL that does not serve metadata. Connect using the host-root documents above."
+        "\nThe advertised URL did not return HTTP 200. OAuth discovery succeeded using well-known metadata."
       );
     }
   }
 
-  if (!rootOk || !authOk) {
-    console.error("OAuth discovery at the host root failed.");
-    process.exit(1);
+  if (!probeOk) {
+    console.error(`MCP discovery probe returned unexpected HTTP ${probe.status} for ${URL}.`);
+    return 1;
   }
-}
-
-if (DISCOVER) {
-  await discover();
-  if (!TOKEN) process.exit(0);
-}
-
-if (!TOKEN) {
-  console.error("BROWSERLESS_TOKEN is not set.");
-  process.exit(1);
+  if (!metadata) {
+    console.error(
+      `No OAuth protected-resource metadata with an authorization server matched ${endpoint.href}.`
+    );
+    return 1;
+  }
+  if (!authOk) {
+    console.error(`Could not verify OAuth authorization-server metadata for ${issuer}.`);
+    return 1;
+  }
+  return 0;
 }
 
 let sessionId;
@@ -202,68 +202,81 @@ async function rpc(method, params, { notification = false } = {}) {
   return payload?.result;
 }
 
-const init = await rpc("initialize", {
-  protocolVersion: "2025-06-18",
-  capabilities: {},
-  clientInfo: { name: "browserless-plugin-verify", version: "1.0.0" },
-});
-const log = JSON_OUT ? () => {} : console.log;
+async function verify() {
+  if (!TOKEN) {
+    console.error("BROWSERLESS_TOKEN is not set.");
+    process.exit(1);
+  }
 
-log(
-  `Connected to ${init.serverInfo?.name ?? "server"} ${init.serverInfo?.version ?? ""}`.trim()
-);
+  const init = await rpc("initialize", {
+    protocolVersion: "2025-06-18",
+    capabilities: {},
+    clientInfo: { name: "browserless-plugin-verify", version: "1.0.0" },
+  });
+  const log = JSON_OUT ? () => {} : console.log;
 
-await rpc("notifications/initialized", {}, { notification: true });
+  log(
+    `Connected to ${init.serverInfo?.name ?? "server"} ${init.serverInfo?.version ?? ""}`.trim()
+  );
 
-const { tools } = await rpc("tools/list", {});
+  await rpc("notifications/initialized", {}, { notification: true });
 
-if (JSON_OUT) {
-  let resources = [];
+  const { tools } = await rpc("tools/list", {});
+
+  if (JSON_OUT) {
+    let resources = [];
+    try {
+      ({ resources = [] } = (await rpc("resources/list", {})) ?? {});
+    } catch {}
+    console.log(JSON.stringify({ serverInfo: init.serverInfo, tools, resources }, null, 2));
+    process.exit(0);
+  }
+
+  log(`\n${tools.length} tools:`);
+  for (const tool of tools) log(`  - ${tool.name}`);
+
+  // Resources are optional in MCP; a server that does not implement them
+  // answers with a method-not-found error, which is not a failure here.
   try {
-    ({ resources = [] } = (await rpc("resources/list", {})) ?? {});
-  } catch {}
-  console.log(JSON.stringify({ serverInfo: init.serverInfo, tools, resources }, null, 2));
-  process.exit(0);
+    const { resources = [] } = (await rpc("resources/list", {})) ?? {};
+    log(`\n${resources.length} resources:`);
+    for (const r of resources) log(`  - ${r.uri}${r.name ? `  (${r.name})` : ""}`);
+  } catch {
+    log("\nresources/list not supported by this server.");
+  }
+
+  if (!EXEC) process.exit(0);
+
+  const target = "browserless_smartscraper";
+  if (!tools.some((tool) => tool.name === target)) {
+    console.error(`\n${target} not advertised; skipping execution check.`);
+    process.exit(1);
+  }
+
+  console.log(`\nCalling ${target} on https://example.com ...`);
+  const call = await rpc("tools/call", {
+    name: target,
+    arguments: { url: "https://example.com", formats: ["markdown"] },
+  });
+
+  if (call?.isError) {
+    console.error(`${target} returned an error:`);
+    console.error(JSON.stringify(call.content, null, 2).slice(0, 800));
+    process.exit(1);
+  }
+
+  const preview = (call?.content ?? [])
+    .map((part) => part.text ?? `<${part.type}>`)
+    .join("\n")
+    .trim()
+    .slice(0, 300);
+
+  console.log(`${target} OK. First 300 chars of result:\n`);
+  console.log(preview);
 }
 
-log(`\n${tools.length} tools:`);
-for (const tool of tools) log(`  - ${tool.name}`);
-
-// Resources are optional in MCP; a server that does not implement them
-// answers with a method-not-found error, which is not a failure here.
-try {
-  const { resources = [] } = (await rpc("resources/list", {})) ?? {};
-  log(`\n${resources.length} resources:`);
-  for (const r of resources) log(`  - ${r.uri}${r.name ? `  (${r.name})` : ""}`);
-} catch {
-  log("\nresources/list not supported by this server.");
+if (DISCOVER) {
+  process.exitCode = await discover();
+} else {
+  await verify();
 }
-
-if (!EXEC) process.exit(0);
-
-const target = "browserless_smartscraper";
-if (!tools.some((tool) => tool.name === target)) {
-  console.error(`\n${target} not advertised; skipping execution check.`);
-  process.exit(1);
-}
-
-console.log(`\nCalling ${target} on https://example.com ...`);
-const call = await rpc("tools/call", {
-  name: target,
-  arguments: { url: "https://example.com", formats: ["markdown"] },
-});
-
-if (call?.isError) {
-  console.error(`${target} returned an error:`);
-  console.error(JSON.stringify(call.content, null, 2).slice(0, 800));
-  process.exit(1);
-}
-
-const preview = (call?.content ?? [])
-  .map((part) => part.text ?? `<${part.type}>`)
-  .join("\n")
-  .trim()
-  .slice(0, 300);
-
-console.log(`${target} OK. First 300 chars of result:\n`);
-console.log(preview);
