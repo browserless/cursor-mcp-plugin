@@ -276,7 +276,13 @@ async function verify() {
 }
 
 if (DISCOVER) {
-  process.exitCode = await discover();
+  try {
+    process.exitCode = await discover();
+  } catch (error) {
+    const detail = error.cause?.code ?? error.message;
+    console.error(`OAuth discovery failed for ${URL}: ${detail}`);
+    process.exitCode = 1;
+  }
 } else {
   await verify();
 }
