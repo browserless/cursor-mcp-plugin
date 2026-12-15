@@ -4,6 +4,10 @@ Headless browser automation for AI agents — scrape, crawl, search, screenshot,
 
 This repository is the Cursor plugin for the **Browserless MCP server** hosted at [`https://mcp.browserless.io/mcp`](https://mcp.browserless.io/mcp). The server speaks the [Model Context Protocol](https://modelcontextprotocol.io) over streamable HTTP, authenticated with a Bearer token.
 
+Part of **[Browserless](https://www.browserless.io/?utm_source=github&utm_medium=referral&utm_campaign=cursor-mcp-plugin&utm_content=top-banner)**: real browsers for AI agents and automation, in our cloud or yours.
+
+[Get a free API key](https://www.browserless.io/signup/email?plan=free&utm_source=github&utm_medium=referral&utm_campaign=cursor-mcp-plugin&utm_content=cta-api-key) · [Docs](https://docs.browserless.io/ai-integrations/cursor-plugin?utm_source=github&utm_medium=referral&utm_campaign=cursor-mcp-plugin&utm_content=cta-docs) · [Install](#install)
+
 ---
 
 ## Install
@@ -19,11 +23,11 @@ Or run `/add-plugin browserless` in chat.
 
 Authentication uses OAuth — there is no token to copy, paste, or rotate by hand. Cursor stores the credentials itself; nothing is written into this repository or into `mcp.json`.
 
-No account yet? Sign up at [browserless.io/signup/email](https://www.browserless.io/signup/email).
+No account yet? [Sign up for free](https://www.browserless.io/signup/email?plan=free&utm_source=github&utm_medium=referral&utm_campaign=cursor-mcp-plugin&utm_content=install).
 
 ### Manual install (fallback)
 
-If you are on a Cursor build older than 3.13 or prefer to manage MCP config yourself, add this to `~/.cursor/mcp.json` (global) or `<project>/.cursor/mcp.json` (per-project), using an API token from [account.browserless.io](https://account.browserless.io):
+If you are on a Cursor build older than 3.13 or prefer to manage MCP config yourself, add this to `~/.cursor/mcp.json` (global) or `<project>/.cursor/mcp.json` (per-project), using an API token from [account.browserless.io](https://account.browserless.io/?utm_source=github&utm_medium=referral&utm_campaign=cursor-mcp-plugin&utm_content=install):
 
 ```json
 {
@@ -39,7 +43,7 @@ If you are on a Cursor build older than 3.13 or prefer to manage MCP config your
 }
 ```
 
-Restart Cursor, then check **Settings → MCP** — `browserless` should appear with all 14 tools enumerated.
+Restart Cursor, then check **Settings → MCP** — `browserless` should appear with its tools listed.
 
 See [docs/install-cursor.md](docs/install-cursor.md) for deeplink installs, project-scoped config, and troubleshooting, and [docs/auth.md](docs/auth.md) for token management.
 
@@ -47,7 +51,7 @@ See [docs/install-cursor.md](docs/install-cursor.md) for deeplink installs, proj
 
 ## Tools
 
-The hosted server exposes 14 tools and 2 read-only resources (`browserless://status` and `browserless://api-docs`). Full parameters in [docs/tools.md](docs/tools.md).
+The main tools the hosted server exposes are below, along with 2 read-only resources (`browserless://status` and `browserless://api-docs`). The live list comes from the server, so it can include more. Full parameters in [docs/tools.md](docs/tools.md).
 
 **Scrape & extract**
 
@@ -126,13 +130,16 @@ More examples in [examples/](examples/).
 ## Why this server?
 
 - **Stateful agent loop** (`browserless_agent`) — one of the few MCP servers that gives an LLM a persistent browser session with snapshot/observe/act primitives, not just one-shot scraping.
-- **100+ BrowserQL mutations** under the hood — anti-bot, residential proxy, captcha solving, session replay.
-- **Geo-targetable** — country / state / city-level proxying across 10,000+ cities.
+- **BrowserQL under the hood** — anti-bot, residential proxy, captcha solving, session replay.
+- **Geo-targetable** — country, state and city-level proxying.
 - **Built for production** — same backend that powers Browserless's enterprise self-hosted deployments.
 
 ---
 
-## Plugin layout
+## Development
+
+<details>
+<summary><b>Plugin layout and maintainer checks</b></summary>
 
 The plugin connects to a remote MCP server; installing it in Cursor does not require
 local Node.js. The dependency-free maintainer scripts use **Node 26**, selected in
@@ -168,15 +175,31 @@ To verify the hosted server from the command line:
 BROWSERLESS_TOKEN=your_token node scripts/verify-mcp.mjs
 ```
 
+</details>
+
 ---
 
 ## Resources
 
 - Hosted server: [`https://mcp.browserless.io/mcp`](https://mcp.browserless.io/mcp)
-- Get a token: [browserless.io/signup/email](https://www.browserless.io/signup/email)
-- Browserless docs: [docs.browserless.io](https://docs.browserless.io)
+- Get a token: [sign up for free](https://www.browserless.io/signup/email?plan=free&utm_source=github&utm_medium=referral&utm_campaign=cursor-mcp-plugin&utm_content=resources)
+- Browserless docs: [docs.browserless.io](https://docs.browserless.io/?utm_source=github&utm_medium=referral&utm_campaign=cursor-mcp-plugin&utm_content=resources)
 - Cursor plugin reference: [cursor.com/docs/reference/plugins](https://cursor.com/docs/reference/plugins)
 - MCP spec: [modelcontextprotocol.io](https://modelcontextprotocol.io)
+
+---
+
+## More from Browserless
+
+- [`browserless`](https://github.com/browserless/browserless): headless browsers for Puppeteer and Playwright, in Docker or our cloud.
+- [`browserless-mcp`](https://github.com/browserless/browserless-mcp): give any AI agent a real browser through the Model Context Protocol.
+- [`browserless-cli`](https://github.com/browserless/browserless-cli): turn logins from your local browser into reusable cloud profiles, from your terminal.
+- [`bap-py`](https://github.com/browserless/bap-py): Python client for the Browser Automation Protocol (BAP).
+- Other plugins: [Claude Code](https://github.com/browserless/claude-plugin), [Gemini CLI](https://github.com/browserless/gemini-extension), [n8n](https://github.com/browserless/n8n-nodes-browserless-api), [Dify](https://github.com/browserless/dify-plugin).
+- Framework examples: [LangChain](https://github.com/browserless/browserless-langchain), [LlamaIndex](https://github.com/browserless/browserless-llamaindex), [Agno](https://github.com/browserless/browserless-agno), [Mastra](https://github.com/browserless/mastra-cookbook).
+- [All repositories](https://github.com/browserless)
+
+[YouTube](https://www.youtube.com/@browserless) · [Blog](https://www.browserless.io/blog?utm_source=github&utm_medium=referral&utm_campaign=cursor-mcp-plugin&utm_content=footer) · [Changelog](https://www.browserless.io/changelog?utm_source=github&utm_medium=referral&utm_campaign=cursor-mcp-plugin&utm_content=footer) · [Status](https://status.browserless.io/) · [X](https://x.com/browserless) · [LinkedIn](https://www.linkedin.com/company/browserless)
 
 ---
 
