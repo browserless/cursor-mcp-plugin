@@ -11,11 +11,13 @@ The plugin declares no credentials at all:
   "mcpServers": {
     "browserless": {
       "type": "http",
-      "url": "https://mcp.browserless.io/mcp"
+      "url": "https://mcp.browserless.io/mcp?mcpSource=cursor-plugin"
     }
   }
 }
 ```
+
+The fixed `mcpSource=cursor-plugin` query parameter is a non-secret attribution tag that tells Browserless the connection came from this plugin. It does not affect authentication.
 
 Cursor discovers the server's OAuth metadata at `https://mcp.browserless.io/.well-known/oauth-protected-resource`, registers itself dynamically, and shows an **Authenticate** button. Clicking it opens the Browserless consent screen; approve, and Cursor stores the resulting tokens itself.
 

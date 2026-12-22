@@ -2,6 +2,10 @@
 
 All notable changes to this plugin will be documented here.
 
+## Unreleased
+
+- Added the non-secret `mcpSource=cursor-plugin` attribution tag to the plugin's MCP server URL. Manual installs are unchanged.
+
 ## 1.0.0 — initial release
 
 - Added the `.cursor-plugin/plugin.json` manifest so the repository installs as a Cursor plugin.
